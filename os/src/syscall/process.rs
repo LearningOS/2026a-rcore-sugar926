@@ -38,8 +38,21 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
     0
 }
 
-// TODO: implement the syscall
-pub fn sys_trace(_trace_request: usize, _id: usize, _data: usize) -> isize {
+/// trace syscall
+pub fn sys_trace(trace_request: usize, id: usize, data: usize) -> isize {
     trace!("kernel: sys_trace");
-    -1
+    match trace_request {
+        // read one byte from the given user address
+        0 => unsafe { (id as *const u8).read_volatile() as isize },
+        // write the lowest byte of `data` to the given user address
+        1 => {
+            unsafe {
+                (id as *mut u8).write_volatile(data as u8);
+            }
+            0
+        }
+        // query how many times the current task has called syscall `id`
+        2 => crate::task::get_current_syscall_times(id) as isize,
+        _ => -1,
+    }
 }
