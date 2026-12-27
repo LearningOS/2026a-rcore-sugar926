@@ -49,6 +49,18 @@ pub struct ProcessControlBlockInner {
     pub semaphore_list: Vec<Option<Arc<Semaphore>>>,
     /// condvar list
     pub condvar_list: Vec<Option<Arc<Condvar>>>,
+    /// whether deadlock detection is enabled
+    pub deadlock_detect: bool,
+    /// total resources of each semaphore
+    pub semaphore_total: Vec<usize>,
+    /// semaphore allocations: [tid][sem_id]
+    pub semaphore_allocation: Vec<Vec<usize>>,
+    /// pending semaphore requests: [tid][sem_id]
+    pub semaphore_need: Vec<Vec<usize>>,
+    /// owner tid of each mutex
+    pub mutex_owner: Vec<Option<usize>>,
+    /// mutex id each thread is waiting for
+    pub mutex_waiting: Vec<Option<usize>>,
 }
 
 impl ProcessControlBlockInner {
@@ -119,6 +131,12 @@ impl ProcessControlBlock {
                     mutex_list: Vec::new(),
                     semaphore_list: Vec::new(),
                     condvar_list: Vec::new(),
+                    deadlock_detect: false,
+                    semaphore_total: Vec::new(),
+                    semaphore_allocation: Vec::new(),
+                    semaphore_need: Vec::new(),
+                    mutex_owner: Vec::new(),
+                    mutex_waiting: Vec::new(),
                 })
             },
         });
@@ -245,6 +263,12 @@ impl ProcessControlBlock {
                     mutex_list: Vec::new(),
                     semaphore_list: Vec::new(),
                     condvar_list: Vec::new(),
+                    deadlock_detect: false,
+                    semaphore_total: Vec::new(),
+                    semaphore_allocation: Vec::new(),
+                    semaphore_need: Vec::new(),
+                    mutex_owner: Vec::new(),
+                    mutex_waiting: Vec::new(),
                 })
             },
         });
