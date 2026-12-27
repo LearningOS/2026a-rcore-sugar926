@@ -14,7 +14,9 @@ mod switch;
 #[allow(clippy::module_inception)]
 mod task;
 
+use crate::config::MAX_SYSCALL_NUM;
 use crate::loader::{get_app_data, get_num_app};
+use crate::mm::VirtAddr;
 use crate::sync::UPSafeCell;
 use crate::trap::TrapContext;
 use alloc::vec::Vec;
@@ -46,6 +48,8 @@ struct TaskManagerInner {
     tasks: Vec<TaskControlBlock>,
     /// id of current `Running` task
     current_task: usize,
+    /// syscall counters of each task
+    syscall_times: Vec<[u32; MAX_SYSCALL_NUM]>,
 }
 
 lazy_static! {
@@ -58,12 +62,17 @@ lazy_static! {
         for i in 0..num_app {
             tasks.push(TaskControlBlock::new(get_app_data(i), i));
         }
+        let mut syscall_times = Vec::new();
+        for _ in 0..num_app {
+            syscall_times.push([0u32; MAX_SYSCALL_NUM]);
+        }
         TaskManager {
             num_app,
             inner: unsafe {
                 UPSafeCell::new(TaskManagerInner {
                     tasks,
                     current_task: 0,
+                    syscall_times,
                 })
             },
         }
@@ -131,6 +140,20 @@ impl TaskManager {
         let mut inner = self.inner.exclusive_access();
         let cur = inner.current_task;
         inner.tasks[cur].change_program_brk(size)
+    }
+
+    /// Map anonymous pages in the current task's address space
+    pub fn mmap_current(&self, start_va: VirtAddr, len: usize, prot: usize) -> bool {
+        let mut inner = self.inner.exclusive_access();
+        let cur = inner.current_task;
+        inner.tasks[cur].memory_set.mmap(start_va, len, prot)
+    }
+
+    /// Unmap anonymous pages in the current task's address space
+    pub fn munmap_current(&self, start_va: VirtAddr, len: usize) -> bool {
+        let mut inner = self.inner.exclusive_access();
+        let cur = inner.current_task;
+        inner.tasks[cur].memory_set.munmap(start_va, len)
     }
 
     /// Switch current `Running` task to the task we have found,
@@ -201,4 +224,34 @@ pub fn current_trap_cx() -> &'static mut TrapContext {
 /// Change the current 'Running' task's program break
 pub fn change_program_brk(size: i32) -> Option<usize> {
     TASK_MANAGER.change_current_program_brk(size)
+}
+
+/// Map anonymous pages in the current task's address space
+pub fn mmap_current(start_va: VirtAddr, len: usize, prot: usize) -> bool {
+    TASK_MANAGER.mmap_current(start_va, len, prot)
+}
+
+/// Unmap anonymous pages in the current task's address space
+pub fn munmap_current(start_va: VirtAddr, len: usize) -> bool {
+    TASK_MANAGER.munmap_current(start_va, len)
+}
+
+/// Increase the syscall counter of the current task.
+pub fn inc_current_syscall_times(syscall_id: usize) {
+    let mut inner = TASK_MANAGER.inner.exclusive_access();
+    let current = inner.current_task;
+    if syscall_id < MAX_SYSCALL_NUM {
+        inner.syscall_times[current][syscall_id] += 1;
+    }
+}
+
+/// Get the syscall counter of the current task.
+pub fn get_current_syscall_times(syscall_id: usize) -> u32 {
+    let inner = TASK_MANAGER.inner.exclusive_access();
+    let current = inner.current_task;
+    if syscall_id < MAX_SYSCALL_NUM {
+        inner.syscall_times[current][syscall_id]
+    } else {
+        0
+    }
 }

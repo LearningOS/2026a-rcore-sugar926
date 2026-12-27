@@ -37,6 +37,7 @@ lazy_static! {
 pub struct MemorySet {
     page_table: PageTable,
     areas: Vec<MapArea>,
+    anonymous_data_frames: BTreeMap<VirtPageNum, FrameTracker>,
 }
 
 impl MemorySet {
@@ -45,6 +46,7 @@ impl MemorySet {
         Self {
             page_table: PageTable::new(),
             areas: Vec::new(),
+            anonymous_data_frames: BTreeMap::new(),
         }
     }
     /// Get the page table token
@@ -261,6 +263,91 @@ impl MemorySet {
         } else {
             false
         }
+    }
+    /// Map anonymous memory starting at page-aligned `start_va`.
+    pub fn mmap(&mut self, start_va: VirtAddr, len: usize, prot: usize) -> bool {
+        if !start_va.aligned() || start_va.0 >= (1 << 38) {
+            return false;
+        }
+        if prot == 0 || (prot & !0x7) != 0 {
+            return false;
+        }
+        if len == 0 {
+            return true;
+        }
+        let pages = match len.checked_add(PAGE_SIZE - 1) {
+            Some(v) => v / PAGE_SIZE,
+            None => return false,
+        };
+        if start_va.0.checked_add(pages * PAGE_SIZE).is_none() {
+            return false;
+        }
+        let mut vpns = Vec::new();
+        let mut vpn = start_va.floor();
+        for _ in 0..pages {
+            if self
+                .page_table
+                .translate(vpn)
+                .map_or(false, |pte| pte.is_valid())
+            {
+                return false;
+            }
+            vpns.push(vpn);
+            vpn.step();
+        }
+        let mut frames = Vec::new();
+        for _ in 0..pages {
+            match frame_alloc() {
+                Some(frame) => frames.push(frame),
+                None => return false,
+            }
+        }
+        let mut pte_flags = PTEFlags::U;
+        if prot & 0x1 != 0 {
+            pte_flags |= PTEFlags::R;
+        }
+        if prot & 0x2 != 0 {
+            pte_flags |= PTEFlags::W;
+        }
+        if prot & 0x4 != 0 {
+            pte_flags |= PTEFlags::X;
+        }
+        for vpn in vpns {
+            let frame = frames.remove(0);
+            self.page_table.map(vpn, frame.ppn, pte_flags);
+            self.anonymous_data_frames.insert(vpn, frame);
+        }
+        true
+    }
+    /// Unmap anonymous memory in `[start_va, start_va + len)`.
+    pub fn munmap(&mut self, start_va: VirtAddr, len: usize) -> bool {
+        if !start_va.aligned() || start_va.0 >= (1 << 38) {
+            return false;
+        }
+        if len == 0 {
+            return true;
+        }
+        let pages = match len.checked_add(PAGE_SIZE - 1) {
+            Some(v) => v / PAGE_SIZE,
+            None => return false,
+        };
+        if start_va.0.checked_add(pages * PAGE_SIZE).is_none() {
+            return false;
+        }
+        let mut vpns = Vec::new();
+        let mut vpn = start_va.floor();
+        for _ in 0..pages {
+            if !self.anonymous_data_frames.contains_key(&vpn) {
+                return false;
+            }
+            vpns.push(vpn);
+            vpn.step();
+        }
+        for vpn in vpns {
+            self.page_table.unmap(vpn);
+            self.anonymous_data_frames.remove(&vpn);
+        }
+        true
     }
 }
 /// map area structure, controls a contiguous piece of virtual memory
