@@ -11,6 +11,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefMut;
 
+/// Big constant used to compute the stride pass of a process.
+pub const BIG_STRIDE: usize = 1 << 20;
+
 /// Task control block structure
 ///
 /// Directly save the contents that will not change during running
@@ -71,6 +74,15 @@ pub struct TaskControlBlockInner {
 
     /// Program break
     pub program_brk: usize,
+
+    /// Stride value of the current process
+    pub stride: usize,
+
+    /// Priority of the current process
+    pub priority: usize,
+
+    /// Stride pass of the current process
+    pub pass: usize,
 }
 
 impl TaskControlBlockInner {
@@ -135,6 +147,9 @@ impl TaskControlBlock {
                     ],
                     heap_bottom: user_sp,
                     program_brk: user_sp,
+                    stride: 0,
+                    priority: 16,
+                    pass: BIG_STRIDE / 16,
                 })
             },
         };
@@ -216,6 +231,9 @@ impl TaskControlBlock {
                     fd_table: new_fd_table,
                     heap_bottom: parent_inner.heap_bottom,
                     program_brk: parent_inner.program_brk,
+                    stride: 0,
+                    priority: 16,
+                    pass: BIG_STRIDE / 16,
                 })
             },
         });
@@ -234,6 +252,17 @@ impl TaskControlBlock {
     /// get pid of process
     pub fn getpid(&self) -> usize {
         self.pid.0
+    }
+
+    /// set priority of current process and return it, or -1 if invalid
+    pub fn set_priority(&self, prio: isize) -> isize {
+        if prio < 2 {
+            return -1;
+        }
+        let mut inner = self.inner_exclusive_access();
+        inner.priority = prio as usize;
+        inner.pass = BIG_STRIDE / inner.priority;
+        prio
     }
 
     /// change the location of the program break. return None if failed.

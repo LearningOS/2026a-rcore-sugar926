@@ -1,5 +1,6 @@
 //! Implementation of [`PageTableEntry`] and [`PageTable`].
 use super::{frame_alloc, FrameTracker, PhysAddr, PhysPageNum, StepByOne, VirtAddr, VirtPageNum};
+use crate::config::PAGE_SIZE;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -201,6 +202,26 @@ pub fn translated_str(token: usize, ptr: *const u8) -> String {
 }
 
 #[allow(unused)]
+/// Translate a user virtual address to a raw physical pointer, checking page permissions.
+pub fn translated_mut_ptr(token: usize, addr: usize, write: bool) -> Option<*mut u8> {
+    let page_table = PageTable::from_token(token);
+    let vpn = VirtAddr::from(addr).floor();
+    let pte = page_table.translate(vpn)?;
+    let flags = pte.flags();
+    if !pte.is_valid() || (flags & PTEFlags::U) == PTEFlags::empty() {
+        return None;
+    }
+    if write {
+        if (flags & (PTEFlags::R | PTEFlags::W)) != (PTEFlags::R | PTEFlags::W) {
+            return None;
+        }
+    } else if (flags & PTEFlags::R) == PTEFlags::empty() {
+        return None;
+    }
+    let offset = addr & (PAGE_SIZE - 1);
+    Some(unsafe { pte.ppn().get_bytes_array().as_mut_ptr().add(offset) })
+}
+
 /// Translate a ptr[u8] array through page table and return a reference of T
 pub fn translated_ref<T>(token: usize, ptr: *const T) -> &'static T {
     let page_table = PageTable::from_token(token);
